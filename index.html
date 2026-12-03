@@ -560,6 +560,9 @@ details.tool canvas{width:100%; height:auto; border:1px solid #ddd; border-radiu
 }
 
 footer{text-align:center; color:var(--muted); font-size:12px; padding:10px 0 30px; position:relative; z-index:2;}
+
+.cwAufl{display:grid; grid-template-columns:1fr 1fr; gap:6px 18px; margin-top:10px; font-size:14px;} .cwAufl h4{margin:4px 0;} .cwAufl ol{list-style:none; padding:0; margin:0;} .cwAufl li{margin:3px 0; line-height:1.4;} .cwAufl .cwAns{color:var(--ok, #2e7d32); letter-spacing:1px;}
+@media (max-width:600px){ .cwAufl{grid-template-columns:1fr;} }
 </style>
 
 <div id="snow"></div>
@@ -1442,7 +1445,7 @@ function buildToolbar(){
     const b = document.getElementById('resetBtn');
     if(!resetArmed){ resetArmed = true; b.textContent = 'Wirklich? Zum Bestätigen nochmal drücken'; return; }
     [openedKey, solvedKey, revealedKey, hintKey, wrongKey, bwKey, awKeySeen, awKeyCert, celKey].forEach(k=>{ try{ localStorage.removeItem(k); }catch(e){} });
-    try{ Object.keys(localStorage).filter(k=>['advent_wg_','advent_sd_','advent_cw_','advent_qz_','advent_an_','advent_hm_','advent_cz_','advent_wa_','advent_mt_','advent_lk_','advent_mz_','advent_pz_','advent_df_','advent_st_','advent_mm_'].some(p=>k.startsWith(p + YEAR + '_'))).forEach(k=>localStorage.removeItem(k)); }catch(e){}
+    try{ Object.keys(localStorage).filter(k=>['advent_wg_','advent_sd_','advent_cw_','advent_qz_','advent_an_','advent_hm_','advent_cz_','advent_wa_','advent_mt_','advent_lk_','advent_mz_','advent_pz_','advent_df_','advent_st_','advent_mm_','advent_cs_'].some(p=>k.startsWith(p + YEAR + '_')) /* resetCs */).forEach(k=>localStorage.removeItem(k)); }catch(e){}
     Object.keys(memHints).forEach(k=> delete memHints[k]);
     resetArmed = false; b.textContent = '↺ Test zurücksetzen';
     render();
@@ -1643,7 +1646,10 @@ function openDoor(d){
   const type = doorType(d);
   const pics = [d.image, ...(d.images||[])].filter(Boolean);
   const TF = TYPE_FIELDS[type] || [];
-  const hints = TF.includes('hints') ? (d.hints||[]).filter(h=>(h||'').trim()) : [];
+  const hints = (()=>{ const hh = TF.includes('hints') ? (d.hints||[]).filter(h=>(h||'').trim()) : [];
+    /* cwAutoTip: Kreuzworträtsel ohne Tipp bekommt automatisch einen */
+    if(!hh.length && doorType(d) === 'crossword' && (d.crossword?.marks||[]).length) hh.push('Die Buchstaben in den nummerierten Kreisen ergeben der Reihe nach das Lösungswort.');
+    return hh; })();
   const isRiddle = type !== 'story' || !!(d.code || hints.length || hasPuzzle(d));
   const usedImgs = new Set();
   let h = `<h2>${esc(fillName(d.title))}</h2>`;
@@ -1688,11 +1694,11 @@ function openDoor(d){
     sudoku: ['🔒 Das Antwortfeld öffnet sich, sobald das Sudoku komplett richtig ausgefüllt ist.', 'Erst das Sudoku lösen'],
     lettersudoku: ['🔒 Das Antwortfeld öffnet sich, sobald das Sudoku komplett richtig ausgefüllt ist.', 'Erst das Sudoku lösen'],
     maze: ['🔒 Das Antwortfeld öffnet sich, sobald du das Ziel im Labyrinth erreicht hast.', 'Erst ins Ziel finden'],
-    crossword: ['🔒 Das Antwortfeld öffnet sich, sobald das Kreuzworträtsel komplett richtig ausgefüllt ist.', 'Erst das Kreuzworträtsel lösen'],
+    crossword: ['🔒 Das Antwortfeld öffnet sich, sobald das Lösungswort in den Kästchen unter dem Kreuzworträtsel stimmt.', 'Erst das Lösungswort finden'],
     puzzle: ['🔒 Das Antwortfeld öffnet sich, sobald das Bild fertig gepuzzelt ist.', 'Erst das Bild fertig puzzeln'],
     memory: ['🔒 Das Antwortfeld öffnet sich, sobald alle Memory-Paare gefunden sind.', 'Erst alle Paare finden']
   };
-  const lockable = !!(LOCK_TEXT[type] && (d.answer||'').trim() && (type === 'puzzle' || type === 'memory' || d.gridLock !== false));
+  const lockable = type !== 'crossword' /* cwOpen */ && !!(LOCK_TEXT[type] && (d.answer||'').trim() && (type === 'puzzle' || type === 'memory' || d.gridLock !== false));
   const setLock = done => {
     if(!lockable) return;
     const inp = document.getElementById('answerInput'), btn = document.querySelector('#answerForm button'), note = document.getElementById('lockNote');
@@ -1724,7 +1730,11 @@ function openDoor(d){
   const solMode = d.solMode || 'hints';
   /* revealAuto: Lösung aufdeckbar nach allen Tipps oder 3 falschen Versuchen */
   const wrongN = ()=>{ try{ return +(JSON.parse(localStorage.getItem(wrongKey)||'{}')[d.day]||0); }catch(e){ return 0; } };
+  /* waReveal: bei Wer bin ich erst nach allen Hinweisen */
+  const waAll = ()=> type === 'whoami' && Array.isArray(d.whoami) && lsGetJSON('advent_wa_' + YEAR + '_' + d.day, 1) >= d.whoami.length;
+  window.__waMore = ()=> drawSolution();
   const canReveal = ()=>{
+    if(type === 'whoami') return waAll();
     if(solMode === 'always') return true;
     return (hints.length > 0 && getHintCount(d.day) >= hints.length) || wrongN() >= 3;
     if(solMode === 'hints') return getHintCount(d.day) >= hints.length;
@@ -1735,14 +1745,28 @@ function openDoor(d){
   const drawSolution = ()=>{
     const area = document.getElementById('solArea'); if(!area) return;
     if(isSolved(d.day) || isRevealed(d.day)){
+      if(type === 'crossword' && d.crossword){ /* cwAufl */
+        const C = d.crossword, W = C.w, word = x=> Array.from({length:x.len}, (_,k)=> x.dir==='h' ? C.rows[x.r][x.c+k] : C.rows[x.r+k][x.c]).join('');
+        const lw = (C.sol ? String(C.sol) : C.marks.map(m=> C.rows[m[0]][m[1]]).join('')).toUpperCase();
+        const li = dd => C.words.filter(x=>x.dir===dd).map(x=>`<li><b>${x.num}</b> ${esc(x.clue)} – <b class="cwAns">${esc(word(x))}</b></li>`).join('');
+        area.innerHTML = `<h3>Auflösung</h3><div class="solutionBox">${(d.solution||'').trim() ? esc(d.solution) + '<br><br>' : ''}Das Lösungswort lautet: <b>${esc(String(d.answer||'').split('|')[0].trim() || lw)}</b></div>
+          <div class="cwAufl"><div><h4>Waagerecht →</h4><ol>${li('h')}</ol></div><div><h4>Senkrecht ↓</h4><ol>${li('v')}</ol></div></div>`;
+        return;
+      }
       area.innerHTML = `<h3>Lösung</h3><div class="solutionBox">${(d.solution||'').trim() ? esc(d.solution) : 'Die richtige Antwort lautet: <b>' + esc(String(d.answer||'').split('|')[0].trim()) + '</b>'}</div>`;
     } else if(!canReveal()){
-      area.innerHTML = `<p class="lockNote" style="margin:0">${hints.length ? '🔒 Die Lösung kannst du aufdecken, sobald du alle Tipps angesehen hast oder 3 Mal falsch geraten hast.' : '🔒 Die Lösung kannst du aufdecken, wenn du 3 Mal falsch geraten hast.'}</p>`;
+      area.innerHTML = `<p class="lockNote" style="margin:0">${type === 'whoami' ? '🔒 Die Lösung kannst du aufdecken, sobald du alle Hinweise angesehen hast.' : hints.length ? '🔒 Die Lösung kannst du aufdecken, sobald du alle Tipps angesehen hast oder 3 Mal falsch geraten hast.' : '🔒 Die Lösung kannst du aufdecken, wenn du 3 Mal falsch geraten hast.'}</p>`;
     } else {
       area.innerHTML = `<button type="button" class="pill" id="revealBtn">${confirmReveal ? 'Wirklich aufdecken? Zum Bestätigen nochmal drücken' : '🔓 Lösung zeigen'}</button>`;
       document.getElementById('revealBtn').addEventListener('click', ()=>{
         if(!confirmReveal){ confirmReveal = true; drawSolution(); return; }
-        lsAdd(revealedKey, d.day); drawSolution(); drawClue(); updateAkteBtn();
+        lsAdd(revealedKey, d.day);
+        if(type === 'crossword' && d.crossword){ const C = d.crossword; /* cwAufl: Gitter komplett ausfüllen */
+          lsSetJSON('advent_cw_' + YEAR + '_' + d.day, Array.from({length:C.w*C.h}, (_,i)=>{ const ch = C.rows[Math.floor(i/C.w)][i%C.w]; return ch === '#' ? '' : ch; }));
+          const lw = (C.sol ? String(C.sol) : C.marks.map(m=> C.rows[m[0]][m[1]]).join('')).toUpperCase();
+          lsSetJSON('advent_cs_' + YEAR + '_' + d.day, lw.split('').slice(0, C.marks.length));
+          const cm = document.getElementById('cwMount'); if(cm) mountCrossword(cm, d, setLock); }
+        drawSolution(); drawClue(); updateAkteBtn();
       });
     }
   };
@@ -1777,20 +1801,31 @@ function openDoor(d){
       e.preventDefault();
       const given = norm(document.getElementById('answerInput').value);
       if(!given){ fb.textContent = 'Bitte zuerst eine Antwort eintippen.'; fb.className='feedback bad'; return; }
-      const ok = d.answer.split('|').map(norm).filter(Boolean).includes(given);
+      const tm = typoMatch(document.getElementById('answerInput').value, d.answer.split('|')), ok = !!tm;
       if(ok){
         lsAdd(solvedKey, d.day); if(!rw) celebrate(d, type);
-        fb.textContent = rw ? '🎉 Richtig! Als Belohnung wartet unten ein Puzzle.' : '🎉 Richtig! Gut kombiniert.'; fb.className='feedback ok';
+        fb.textContent = (rw ? '🎉 Richtig! Als Belohnung wartet unten ein Puzzle.' : '🎉 Richtig! Gut kombiniert.') + (tm.typo ? ` (Kleiner Tippfehler, richtig geschrieben: „${tm.alt}“)` : ''); fb.className='feedback ok';
         if(rw){ showReward(); setTimeout(()=> rw.scrollIntoView({behavior:'smooth', block:'start'}), 150); }
         drawSolution(); drawClue(); render();
         if(type === 'whoami') mountWhoAmI(document.getElementById('xMount'), d);
       } else {
         let wn = 0; try{ const o = JSON.parse(localStorage.getItem(wrongKey)||'{}'); wn = o[d.day] = (+o[d.day]||0) + 1; localStorage.setItem(wrongKey, JSON.stringify(o)); }catch(e){}
-        fb.innerHTML = wn >= 3 && !isRevealed(d.day) ? 'Leider nicht. Du kannst dir jetzt unten die Lösung anzeigen lassen.' : rw ? '<span style="font-size:30px; vertical-align:middle">👎</span> Leider falsch. Versuch es nochmal!' : (hints.length ? 'Leider nicht. Versuch es nochmal oder hol dir einen Tipp.' : 'Leider nicht. Versuch es nochmal.') /* tippsAlle */; fb.className='feedback bad';
+        fb.innerHTML = type === 'whoami' && Array.isArray(d.whoami) ? /* waMsg */ (()=>{ const sh = Math.min(d.whoami.length, lsGetJSON('advent_wa_' + YEAR + '_' + d.day, 1)); return sh < d.whoami.length ? `Leider nicht. Deck den nächsten Hinweis auf, Hinweis ${sh+1} von ${d.whoami.length} wartet auf dich.` : 'Leider nicht. Du hast alle Hinweise gesehen. Unten kannst du die Lösung aufdecken.'; })() : wn >= 3 && !isRevealed(d.day) ? 'Leider nicht. Du kannst dir jetzt unten die Lösung anzeigen lassen.' : rw ? '<span style="font-size:30px; vertical-align:middle">👎</span> Leider falsch. Versuch es nochmal!' : (hints.length ? 'Leider nicht. Versuch es nochmal oder hol dir einen Tipp.' : 'Leider nicht. Versuch es nochmal.') /* tippsAlle */; fb.className='feedback bad';
         drawSolution();
       }
     });
   }
+}
+/* typoOk: kleine Tippfehler verzeihen (ab 5 Buchstaben 1 Fehler, ab 10 Buchstaben 2; Zahlen immer genau) */
+function typoDist(a,b){ const m=a.length,n=b.length; if(Math.abs(m-n)>2) return 9; const D=[]; for(let i=0;i<=m;i++){ D[i]=[i]; } for(let j=0;j<=n;j++) D[0][j]=j;
+  for(let i=1;i<=m;i++) for(let j=1;j<=n;j++){ const c=a[i-1]===b[j-1]?0:1; D[i][j]=Math.min(D[i-1][j]+1,D[i][j-1]+1,D[i-1][j-1]+c); if(i>1&&j>1&&a[i-1]===b[j-2]&&a[i-2]===b[j-1]) D[i][j]=Math.min(D[i][j],D[i-2][j-2]+1); } return D[m][n]; }
+function typoMatch(raw, alts){
+  const g = norm(raw); if(!g) return null;
+  const A = (alts||[]).map(a=>String(a).trim()).filter(Boolean);
+  for(const a of A) if(norm(a) === g) return {alt:a, typo:false};
+  if(/^[0-9]+$/.test(g)) return null;
+  for(const a of A){ const n = norm(a); if(n.length < 5 || /^[0-9]+$/.test(n)) continue; if(typoDist(g, n) <= (n.length >= 10 ? 2 : 1)) return {alt:a, typo:true}; }
+  return null;
 }
 function norm(s){
   return String(s||'').toLowerCase().replace(/ä/g,'ae').replace(/ö/g,'oe').replace(/ü/g,'ue').replace(/ß/g,'ss').replace(/[^a-z0-9]/g,'');
@@ -2499,7 +2534,7 @@ function mountCloze(el, d, onSolved){
   const check = silent=>{
     let ok = 0;
     inputs.forEach((inp,i)=>{
-      const right = gaps[i].gap.map(norm).includes(norm(inp.value));
+      const tmz = typoMatch(inp.value, gaps[i].gap), right = !!tmz; if(tmz && tmz.typo && !silent){ inp.value = tmz.alt; st.v[i] = tmz.alt; lsSetJSON(key, st); }
       if(right) ok++;
       if(!silent || right){ inp.classList.toggle('right', right); inp.classList.toggle('wrong', !right && !silent); }
     });
@@ -2523,7 +2558,7 @@ function mountWhoAmI(el, d){
     el.innerHTML = `<div class="wa"><ol class="waList">${W.slice(0, shown).map((c,i)=>`<li><span>Hinweis ${i+1}</span>${esc(c)}</li>`).join('')}</ol>
       ${shown < W.length ? `<button type="button" class="pill" data-act="more">🔎 Nächster Hinweis (${shown+1} von ${W.length})</button>` : ''}
       <p class="wgMsg">${shown < W.length ? 'Je weniger Hinweise du brauchst, desto besser!' : ''}</p></div>`;
-    el.querySelector('[data-act="more"]')?.addEventListener('click', ()=>{ n++; lsSetJSON(key, n); draw(); });
+    el.querySelector('[data-act="more"]')?.addEventListener('click', ()=>{ n++; lsSetJSON(key, n); draw(); try{ window.__waMore && window.__waMore(); }catch(e){} });
   };
   draw();
 }
@@ -3461,14 +3496,14 @@ const TYPE_FIELDS = {
   wordgrid:  ['intro','wg','lock','hints','answer','clue'],
   cipher:    ['intro','gs','code','codeHelp','imgs','hints','answer','solution','clue'],
   sudoku:    ['intro','sd','lock','hints','answer','clue'],
-  crossword: ['intro','cw','lock','hints','answer','clue'],
+  crossword: ['intro','cw','hints','answer','clue'],
   quiz:      ['intro','qz','imgs','clue'],
   lettersudoku:['intro','sd','lock','hints','answer','clue'],
   rebus:     ['intro','imgs','code','hints','answer','solution','clue'],
   anagram:   ['intro','an','clue'],
   hangman:   ['intro','hm','clue'],
   cloze:     ['intro','cz','clue'],
-  whoami:    ['intro','wa','imgs','hints','answer','solution','clue'],
+  whoami:    ['intro','wa','imgs','answer','solution','clue'],
   match:     ['intro','mt','clue'],
   lock:      ['intro','lk','imgs','code','hints','clue'],
   maze:      ['intro','mz','lock','hints','answer','clue'],
